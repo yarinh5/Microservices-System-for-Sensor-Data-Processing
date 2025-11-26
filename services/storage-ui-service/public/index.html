@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sensor Operations Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      body {
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Inter, "Helvetica Neue", Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      }
+      .glass {
+        backdrop-filter: saturate(180%) blur(12px);
+        background: rgba(255, 255, 255, 0.65);
+      }
+    </style>
+  </head>
+  <body class="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 text-slate-800">
+    <div class="max-w-7xl mx-auto px-4 py-8 space-y-8">
+      <header class="flex items-center justify-between">
+        <div>
+          <h1 class="text-3xl font-semibold tracking-tight">Sensor Dashboard</h1>
+          <p class="text-slate-500">Microservices: Ingest → Process → Store/UI</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="refreshBtn" class="px-4 py-2 rounded-xl bg-indigo-600 text-white shadow hover:bg-indigo-500 transition">
+            Refresh
+          </button>
+          <label class="inline-flex items-center gap-2 text-sm text-slate-600">
+            <input id="autoRefresh" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+            Auto-refresh
+          </label>
+        </div>
+      </header>
+
+      <section class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div class="glass rounded-2xl shadow p-6">
+          <div class="text-slate-500 text-sm">Readings</div>
+          <div id="readingsCount" class="text-3xl font-semibold mt-1">0</div>
+        </div>
+        <div class="glass rounded-2xl shadow p-6">
+          <div class="text-slate-500 text-sm">Alerts</div>
+          <div id="alertsCount" class="text-3xl font-semibold mt-1">0</div>
+        </div>
+        <div class="glass rounded-2xl shadow p-6">
+          <div class="text-slate-500 text-sm">Status</div>
+          <div id="statusText" class="text-3xl font-semibold mt-1">-</div>
+        </div>
+      </section>
+
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="glass rounded-2xl shadow p-6 overflow-hidden">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-medium">Latest Readings</h2>
+            <span class="text-sm text-slate-500">Top 100</span>
+          </div>
+          <div class="overflow-auto max-h-[480px] rounded-md border border-slate-200">
+            <table class="min-w-full text-sm">
+              <thead class="bg-slate-50 sticky top-0">
+                <tr>
+                  <th class="text-left px-3 py-2 font-medium">Time</th>
+                  <th class="text-left px-3 py-2 font-medium">Sensor</th>
+                  <th class="text-right px-3 py-2 font-medium">Temp (°C)</th>
+                  <th class="text-right px-3 py-2 font-medium">Avg (°C)</th>
+                  <th class="text-right px-3 py-2 font-medium">Speed</th>
+                  <th class="text-right px-3 py-2 font-medium">Lat</th>
+                  <th class="text-right px-3 py-2 font-medium">Lng</th>
+                </tr>
+              </thead>
+              <tbody id="readingsTbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="glass rounded-2xl shadow p-6 overflow-hidden">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-medium">Alerts</h2>
+            <span class="text-sm text-slate-500">Top 100</span>
+          </div>
+          <div class="overflow-auto max-h-[480px] rounded-md border border-slate-200">
+            <table class="min-w-full text-sm">
+              <thead class="bg-slate-50 sticky top-0">
+                <tr>
+                  <th class="text-left px-3 py-2 font-medium">Time</th>
+                  <th class="text-left px-3 py-2 font-medium">Sensor</th>
+                  <th class="text-left px-3 py-2 font-medium">Type</th>
+                  <th class="text-left px-3 py-2 font-medium">Message</th>
+                </tr>
+              </thead>
+              <tbody id="alertsTbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      async function fetchJSON(url) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(await res.text());
+        return res.json();
+      }
+
+      function fmtTime(iso) {
+        try { return new Date(iso).toLocaleString(); } catch { return iso; }
+      }
+
+      async function loadStats() {
+        try {
+          const { status, stats } = await fetchJSON("/api/health");
+          document.getElementById("statusText").textContent = status;
+          document.getElementById("readingsCount").textContent = stats.readings.toLocaleString();
+          document.getElementById("alertsCount").textContent = stats.alerts.toLocaleString();
+        } catch (e) {
+          document.getElementById("statusText").textContent = "error";
+        }
+      }
+
+      function renderReadings(rows) {
+        const tbody = document.getElementById("readingsTbody");
+        tbody.innerHTML = "";
+        for (const r of rows) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td class="px-3 py-2">${fmtTime(r.timestamp)}</td>
+            <td class="px-3 py-2">${r.sensorId}</td>
+            <td class="px-3 py-2 text-right">${r.temperature?.toFixed?.(2) ?? r.temperature}</td>
+            <td class="px-3 py-2 text-right">${r.temperatureAvg?.toFixed?.(2) ?? r.temperatureAvg ?? "-"}</td>
+            <td class="px-3 py-2 text-right">${r.speed?.toFixed?.(2) ?? r.speed}</td>
+            <td class="px-3 py-2 text-right">${r.lat?.toFixed?.(5) ?? r.lat}</td>
+            <td class="px-3 py-2 text-right">${r.lng?.toFixed?.(5) ?? r.lng}</td>
+          `;
+          tbody.appendChild(tr);
+        }
+      }
+
+      function renderAlerts(rows) {
+        const tbody = document.getElementById("alertsTbody");
+        tbody.innerHTML = "";
+        for (const a of rows) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td class="px-3 py-2">${fmtTime(a.createdAt)}</td>
+            <td class="px-3 py-2">${a.sensorId}</td>
+            <td class="px-3 py-2"><span class="px-2 py-1 rounded-md bg-indigo-50 text-indigo-700">${a.type}</span></td>
+            <td class="px-3 py-2">${a.message}</td>
+          `;
+          tbody.appendChild(tr);
+        }
+      }
+
+      async function loadTables() {
+        try {
+          const [readings, alerts] = await Promise.all([
+            fetchJSON("/api/readings?limit=100"),
+            fetchJSON("/api/alerts?limit=100"),
+          ]);
+          renderReadings(readings.data);
+          renderAlerts(alerts.data);
+        } catch (e) {
+          // no-op
+        }
+      }
+
+      async function refreshAll() {
+        await Promise.all([loadStats(), loadTables()]);
+      }
+
+      document.getElementById("refreshBtn").addEventListener("click", refreshAll);
+      const autoChk = document.getElementById("autoRefresh");
+      let timer = null;
+      autoChk.addEventListener("change", (e) => {
+        if (e.target.checked) {
+          timer = setInterval(refreshAll, 3000);
+        } else if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      });
+
+      refreshAll();
+    </script>
+  </body>
+  </html>
+
+

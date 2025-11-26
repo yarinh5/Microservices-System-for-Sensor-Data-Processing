@@ -1,0 +1,155 @@
+version: "3.9"
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: sensor_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: sensor_postgres
+    environment:
+      POSTGRES_USER: sensor
+      POSTGRES_PASSWORD: sensorpwd
+      POSTGRES_DB: sensordb
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sensor -d sensordb"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  ingest-service:
+    build:
+      context: ./services/ingest-service
+    container_name: ingest_service
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+
+  processing-service:
+    build:
+      context: ./services/processing-service
+    container_name: processing_service
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://redis:6379
+      TEMP_ALERT_THRESHOLD: "70"
+      SPEED_ALERT_THRESHOLD: "150"
+      GEOFENCE_LAT_MIN: "31"
+      GEOFENCE_LAT_MAX: "33"
+      GEOFENCE_LNG_MIN: "34"
+      GEOFENCE_LNG_MAX: "36"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  storage-ui-service:
+    build:
+      context: ./services/storage-ui-service
+    container_name: storage_ui_service
+    environment:
+      NODE_ENV: production
+      PORT: "3003"
+      REDIS_URL: redis://redis:6379
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: sensor
+      PGPASSWORD: sensorpwd
+      PGDATABASE: sensordb
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3003:3003"
+
+volumes:
+  pgdata:
+
+version: "3.9"
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: user
+      RABBITMQ_DEFAULT_PASS: pass
+
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: sensor
+      POSTGRES_PASSWORD: sensorpass
+      POSTGRES_DB: sensordb
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  ingest-api:
+    build: ./services/ingest-api
+    environment:
+      RABBITMQ_URL: amqp://user:pass@rabbitmq:5672
+      PORT: 8081
+    depends_on:
+      - rabbitmq
+    ports:
+      - "8081:8081"
+
+  processor:
+    build: ./services/processor
+    environment:
+      RABBITMQ_URL: amqp://user:pass@rabbitmq:5672
+    depends_on:
+      - rabbitmq
+
+  storage-ui:
+    build: ./services/storage-ui
+    environment:
+      RABBITMQ_URL: amqp://user:pass@rabbitmq:5672
+      PGHOST: postgres
+      PGUSER: sensor
+      PGPASSWORD: sensorpass
+      PGDATABASE: sensordb
+      PGPORT: 5432
+      PORT: 8083
+    depends_on:
+      - rabbitmq
+      - postgres
+    ports:
+      - "8083:8083"
+
+  simulator:
+    build: ./services/simulator
+    environment:
+      TARGET_URL: http://ingest-api:8081/api/sensors
+      SENSOR_COUNT: 3
+      INTERVAL_MS: 1000
+    depends_on:
+      - ingest-api
+
+volumes:
+  pgdata:
+
+
